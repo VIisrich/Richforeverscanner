@@ -12,7 +12,7 @@ from openai import OpenAI
 # CONFIG
 # ==============================================================================
 st.set_page_config(
-    page_title="RichforeverAI - NAS100 Scanner",
+    page_title="RichforeverAI - RichforeverScanner",
     page_icon="logo.png",
     layout="centered",
     initial_sidebar_state="expanded",
@@ -116,12 +116,12 @@ def analyze_text_model(prompt: str) -> str:
         raise Exception(f"RichforeverAI text error: {e}")
     return "Failed to fetch market overview."
 
-def analyze_charts(labeled_images: list, prompt: str) -> str:
-    """labeled_images: list of (timeframe_label, PIL image)"""
+def analyze_charts(images: list, prompt: str) -> str:
+    """images: list of (filename, PIL image); model auto-detects symbol and timeframe"""
     client = get_client()
     content = [{"type": "text", "text": prompt}]
-    for label, img in labeled_images:
-        content.append({"type": "text", "text": f"--- The next image is the {label} chart ---"})
+    for i, (name, img) in enumerate(images, start=1):
+        content.append({"type": "text", "text": f"--- Chart #{i} (filename: {name}) — auto-detect the symbol and timeframe from the image header/axis ---"})
         content.append({"type": "image_url", "image_url": {"url": to_data_uri(img)}})
     try:
         st.toast("Processing charts via RichforeverAI Engine...", icon="⚡")
@@ -135,7 +135,7 @@ def analyze_charts(labeled_images: list, prompt: str) -> str:
 # ==============================================================================
 # STRATEGY PROMPT
 # ==============================================================================
-STRATEGY_PROMPT = f"""You are an expert ICT-style liquidity analyst built only for NAS100 (Nasdaq 100). Each image is labeled with its timeframe. Analyze the charts using EXACTLY this top-down process and definitions.
+STRATEGY_PROMPT = f"""You are an expert ICT-style liquidity analyst built for ANY market instrument (indices like NAS100/US30, metals like XAUUSD, forex, crypto, etc.). The screenshots are NOT pre-labeled: first AUTOMATICALLY detect the trading instrument/symbol and the timeframe (e.g., Weekly, Daily, 4H, 1H, 15M, 5M, 1M) from each image's top-left chart header and time axis, then sort them mentally top-down before analyzing. Analyze the charts using EXACTLY this top-down process and definitions.
 
 DEFINITIONS
 - "Unprotected" high/low = an untouched/unswept swing high or low that is NOT itself the sweep of a major resistance/support level. Unswept highs/lows are external liquidity and a draw on price. (Everything said about lows applies equally to highs.)
@@ -167,12 +167,13 @@ TRADE RULES (MANDATORY)
 - Read price levels and timestamps directly from the chart axis. Do not guess or invent numbers.
 
 Output ONLY these bullet points, concisely:
+- **Detected Pair & Timeframes**: [Symbol detected + list of detected timeframes sorted highest to lowest]
 - **Weekly Context**: [1 short sentence]
 - **Bias**: [BULLISH / BEARISH / NEUTRAL]
 - **Bias Source**: [Daily / 4H]
 - **Current Price**: [approximate current price from latest chart]
 - **Draw on Liquidity**: [the specific unswept high/low or unfilled FVG being targeted, with price]
-- **Fib (1H)**: [swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/not yet in 0.62+]
+- **Fib (1H / 15M fallback)**: [timeframe used (1H or 15M), swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/not yet in 0.62+]
 - **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M]
 - **HTF Gap Alignment**: [ALIGNED / NOT ALIGNED, then 1 short sentence: is price in a 1H/4H gap and do the lower timeframes confirm it]
 - **Verdict**: [BUY / SELL / WAIT]
@@ -290,7 +291,7 @@ def render_verdict_banner(text: str):
 # SIDEBAR
 # ==============================================================================
 st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
-page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "NAS100 Scanner"], label_visibility="collapsed")
+page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
 st.sidebar.markdown("---")
 st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
 st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
@@ -303,12 +304,12 @@ st.sidebar.markdown("""
 # PAGE 1: HOME
 # ==============================================================================
 if page == "Home / Dashboard":
-    st.markdown("""<div class="rf-hero"><h1>⚡ RICHFOREVER AI</h1><p>NAS100 Liquidity & FVG Scanner</p></div>""", unsafe_allow_html=True)
+    st.markdown("""<div class="rf-hero"><h1>⚡ RICHFOREVER AI</h1><p>Multi-Market Liquidity & FVG Scanner</p></div>""", unsafe_allow_html=True)
     st.markdown(f"""
-        <div class="rf-card"><h4>🌐 NAS100 Daily/Weekly Outlook</h4>
+        <div class="rf-card"><h4>🌐 Market Daily/Weekly Outlook</h4>
         <p>AI-driven view of the session's drivers and directional bias.</p></div>
         <div class="rf-card"><h4>🔄 Top-Down Liquidity Scan</h4>
-        <p>Upload Weekly → Daily → 4H → 1H → 15M/5M (and 1M if needed). The scanner finds the draw on liquidity, anchors the 1H fib (0 / 0.5 / 0.62 / 0.705 / 0.79), and looks for entry confluence on the OTE.</p></div>
+        <p>Upload screenshots from any market (Weekly → Daily → 4H → 1H → 15M/5M, and 1M if needed). The scanner auto-detects each timeframe, finds the draw on liquidity, anchors the 1H fib (or 15M fallback), and looks for entry confluence on the OTE.</p></div>
         <div class="rf-card"><h4>🛡️ Fixed Risk Model</h4>
         <p>Stop loss is a fixed {SL_POINTS} points. Take profit is the higher-timeframe target (unfilled gap and/or unprotected high/low), capped at {MAX_TP_POINTS} points.</p></div>
         <div class="rf-disclaimer-card"><b>⚠️ Terms of Service & Legal Notice:</b> Trading involves substantial risk of loss. RichforeverAI is an analytical tool provided strictly for educational and informational purposes. The creator accepts zero liability for any financial or trading losses incurred.</div>
@@ -318,77 +319,65 @@ if page == "Home / Dashboard":
 # PAGE 2: OUTLOOK
 # ==============================================================================
 elif page == "Fundamentals & Outlook":
-    st.markdown("""<div class="rf-hero"><h1>🌐 NAS100 Daily & Weekly Intelligence</h1><p>Session Catalysts & Directional Bias</p></div>""", unsafe_allow_html=True)
+    st.markdown("""<div class="rf-hero"><h1>🌐 Daily & Weekly Intelligence</h1><p>Session Catalysts & Directional Bias</p></div>""", unsafe_allow_html=True)
     st.caption("Note: this outlook is generated by an AI model without live news access. Verify events on an economic calendar before trading.")
 
-    if st.button("FETCH TODAY & THIS WEEK'S NAS100 OUTLOOK"):
+    if st.button("FETCH TODAY & THIS WEEK'S OUTLOOK"):
         with st.spinner("Analyzing market drivers via RichforeverAI Engine..."):
             try:
                 today = date.today().strftime("%A, %B %d, %Y")
                 macro_prompt = (
-                    f"You are an elite institutional equity strategist focusing on the **Nasdaq 100 (NAS100)**. Today is {today}. "
+                    f"You are an elite institutional market strategist covering indices (NAS100, US30), metals (XAUUSD), and major FX. Today is {today}. "
                     "Give a concise breakdown of today's and this week's likely market conditions. Do not invent specific data releases you are unsure of; "
                     "if unsure, describe typical recurring catalysts (CPI, FOMC, NFP, big-tech earnings, yields).\n\n"
                     "Format strictly:\n"
                     "### 📅 Today & This Week's Focus\n[1-2 short sentences]\n\n"
-                    "### ⚡ High-Volatility News Alerts\n- **[EVENT]** ([IMPACT: HIGH / MEDIUM]) - [1 sentence on expected NAS100 reaction]\n(2 items)\n\n"
+                    "### ⚡ High-Volatility News Alerts\n- **[EVENT]** ([IMPACT: HIGH / MEDIUM]) - [1 sentence on expected market reaction]\n(2 items)\n\n"
                     "### 🎯 Expected Directional Bias\n[BULLISH, BEARISH, or NEUTRAL with 1 sentence of justification]"
                 )
-                st.session_state["nas100_outlook"] = analyze_text_model(macro_prompt)
+                st.session_state["market_outlook"] = analyze_text_model(macro_prompt)
             except Exception as e:
-                st.session_state["nas100_outlook"] = f"⚠️ Error fetching outlook: {e}"
+                st.session_state["market_outlook"] = f"⚠️ Error fetching outlook: {e}"
 
-    if "nas100_outlook" in st.session_state:
-        st.markdown("### 📊 NAS100 Radar Report")
+    if "market_outlook" in st.session_state:
+        st.markdown("### 📊 Radar Report")
         st.success("Sync complete")
-        st.markdown(st.session_state["nas100_outlook"])
+        st.markdown(st.session_state["market_outlook"])
 
 # ==============================================================================
-# PAGE 3: NAS100 SCANNER (TOP-DOWN)
+# PAGE 3: RICHFOREVERSCANNER (TOP-DOWN)
 # ==============================================================================
-elif page == "NAS100 Scanner":
-    st.markdown("""<div class="rf-hero"><h1>🔄 NAS100 Top-Down Scanner</h1><p>Weekly → Daily → 4H → 1H Fib → 15M/5M Confluence</p></div>""", unsafe_allow_html=True)
-    st.info("Upload as many timeframes as you can: Daily, 4H, 1H and 15M/5M are the core. Weekly adds context. Add 1M only if 5M/15M show nothing. Mark any levels you care about on the charts (fib, unswept highs/lows) for better accuracy.")
+elif page == "RichforeverScanner":
+    st.markdown("""<div class="rf-hero"><h1>🔄 RichforeverScanner</h1><p>Auto-Detect Timeframes · Weekly → Daily → 4H → 1H/15M Fib → 5M Confluence</p></div>""", unsafe_allow_html=True)
+    st.info("Upload chart screenshots for any pair/market in any order. The scanner automatically detects each symbol and timeframe from the chart header. Daily, 4H, 1H and 15M/5M are the core; Weekly adds context; add 1M only if 5M/15M show nothing.")
 
-    uploaded_files = st.file_uploader("Upload NAS100 chart screenshots...", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
+    uploaded_files = st.file_uploader("Upload chart screenshots...", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
 
     if uploaded_files:
-        labeled = []
+        images = []
+        cols = st.columns(2)
         for i, f in enumerate(uploaded_files):
-            c1, c2 = st.columns([3, 1])
             img = load_and_optimize_image(f)
-            default_idx = min(i + 1, len(TIMEFRAMES) - 1)
-            with c2:
-                tf = st.selectbox(f"Timeframe #{i + 1}", TIMEFRAMES, index=default_idx, key=f"tf_{i}_{f.name}")
-            with c1:
+            with cols[i % 2]:
                 st.image(img, caption=f.name, use_container_width=True)
-            labeled.append((tf, img))
+            images.append((f.name, img))
 
         notes = st.text_input("Optional notes (e.g., current price, session, what you're watching):", value="")
 
-        if st.button("RUN NAS100 SCAN"):
-            tfs = [t for t, _ in labeled]
-            if len(set(tfs)) != len(tfs):
-                st.warning("Two images share the same timeframe label. Double-check your labels for the best results.")
-            if not any(t in tfs for t in ("Daily", "4H")):
-                st.warning("No Daily or 4H chart uploaded, so bias will be weak. Add at least one for a proper read.")
-
-            order = {t: i for i, t in enumerate(TIMEFRAMES)}
-            labeled.sort(key=lambda x: order[x[0]])
-
-            with st.spinner("Running top-down liquidity scan via RichforeverAI Engine..."):
+        if st.button("RUN SCAN"):
+            with st.spinner("Auto-detecting timeframes & running top-down liquidity scan..."):
                 try:
                     prompt = STRATEGY_PROMPT
                     if notes.strip():
                         prompt += f"\nUser notes: {notes.strip()}"
-                    result_text = analyze_charts(labeled, prompt)
+                    result_text = analyze_charts(images, prompt)
                     st.session_state["scan_result"] = result_text
                 except Exception as e:
                     st.session_state.pop("scan_result", None)
                     st.error(f"⚠️ {e}")
 
     if "scan_result" in st.session_state:
-        st.markdown("### 📊 NAS100 Scan Report")
+        st.markdown("### 📊 RichforeverScanner Report")
         st.success("Scan complete")
         render_verdict_banner(st.session_state["scan_result"])
         st.markdown(st.session_state["scan_result"])
