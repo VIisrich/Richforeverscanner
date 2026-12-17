@@ -20,7 +20,7 @@ st.set_page_config(
 
 SL_POINTS = 150          # fixed stop loss (points)
 MAX_TP_POINTS = 900      # maximum take profit distance (points)
-MODEL = "anthropic/claude-haiku-4.5"   # swap for a stronger vision model for better chart reading
+MODEL = "anthropic/claude-sonnet-5.5"   # testing model; swap to "openai/gpt-6.2-sol" to compare
 TIMEFRAMES = ["Weekly", "Daily", "4H", "1H", "15M", "5M", "1M"]
 
 # ==============================================================================
@@ -141,6 +141,7 @@ DEFINITIONS
 - "Unprotected" high/low = an untouched/unswept swing high or low that is NOT itself the sweep of a major resistance/support level. Unswept highs/lows are external liquidity and a draw on price. (Everything said about lows applies equally to highs.)
 - "Protected" high/low = a swing that was created by sweeping a significant level (it holds the structure).
 - "LRL" = Low Resistance Liquidity: liquidity (unswept highs/lows, unfilled gaps) that price can reach with little opposing structure in the way, so it is the easiest and most likely draw. Prefer targets that are LRL-linked.
+- "FVG (Fair Value Gap)" = a 3-candle imbalance where Candle 1's wick and Candle 3's wick do not overlap (bullish: C1 high < C3 low; bearish: C1 low > C3 high), leaving a gap across a strong middle move. Do not call normal price legs, wicks alone, or consolidation ranges FVGs.
 - An unswept high/low sitting inside a FILLED FVG is a strong draw on liquidity. Not every FVG matters; weigh it by where the liquidity is.
 
 TOP-DOWN PROCESS
@@ -148,8 +149,8 @@ TOP-DOWN PROCESS
 2. DAILY (main bias source): find unswept lows/highs, especially inside filled FVGs, linked with LRL and FVGs, plus protected highs/lows. Derive the bias from this.
 3. 4H (only if the Daily gives no clear bias; otherwise confirmation): same analysis. The important unprotected lows/highs are the HTF ones.
 4. 1H (target + confluence + fib): identify the strong liquidity the market is expected to take (the TARGET). Place a fib from the most recent swing high to swing low (or low to high) with levels 0, 0.5, 0.62, 0.705, 0.79 (0.62-0.79 = OTE).
-   - NEVER anchor the fib on an unprotected swing high/low. If the recent swing is unprotected, use the swing before it.
-   - Trade is VALID once price reaches 0.62 or deeper. Trade is INVALID if price has hit the 0 level.
+  - NEVER anchor the fib on an unprotected swing high/low. If the recent swing is unprotected, use the swing before it.
+  - Trade is VALID once price reaches 0.62 or deeper. Trade is INVALID if price has hit the 0 level.
 5. 15M and 5M (entry confluences on the OTE): look for unprotected highs/lows on or near the fib levels, stacked highs/lows, or any liquidity there. BEST confluence = an unprotected high/low inside a 5M or 15M FVG. An FVG alone is acceptable if there is no reason for price to reverse against the trade at the OTE.
 6. 1M: only if nothing is found on 5M/15M. Everything must tell one story: ALL timeframes must correlate and confirm each other. Never trade off 5M structure alone.
 
@@ -161,15 +162,16 @@ ALIGNMENT RULE (MANDATORY)
 TRADE RULES (MANDATORY)
 - Stop loss is a FIXED {SL_POINTS} points from entry (the app computes it, you do not need to place it).
 - Take profit = the target identified on the higher timeframes: an unfilled gap (FVG), an unprotected high/low to be taken, or both. TP distance from entry MUST NOT exceed {MAX_TP_POINTS} points. BUY: TP above entry. SELL: TP below entry.
-- Use WAIT if the bias is unclear, timeframes conflict, the fib is invalid (0 hit), price is not yet in the 0.62+ area, or there is no clean confluence. Be honest; WAIT is a valid answer.
-- Read price levels carefully from the chart scale. Do not invent numbers.
+- Use WAIT if the bias is unclear, timeframes conflict, the fib is invalid (0 hit), price is NOT currently in the 0.62+ OTE/entry zone, or there is no clean confluence. When Verdict is WAIT, set Entry and Take Profit (TP) to N/A and state the exact trigger price/condition to watch in Recommendation.
+- Read price levels and timestamps directly from the chart axis. Do not guess or invent numbers.
 
 Output ONLY these bullet points, concisely:
 - **Weekly Context**: [1 short sentence]
 - **Bias**: [BULLISH / BEARISH / NEUTRAL]
 - **Bias Source**: [Daily / 4H]
+- **Current Price**: [approximate current price from latest chart]
 - **Draw on Liquidity**: [the specific unswept high/low or unfilled FVG being targeted, with price]
-- **Fib (1H)**: [swing used, whether it is protected, OTE zone prices, valid or invalid]
+- **Fib (1H)**: [swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/not yet in 0.62+]
 - **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M]
 - **HTF Gap Alignment**: [ALIGNED / NOT ALIGNED, then 1 short sentence: is price in a 1H/4H gap and do the lower timeframes confirm it]
 - **Verdict**: [BUY / SELL / WAIT]
@@ -177,7 +179,7 @@ Output ONLY these bullet points, concisely:
 - **Take Profit (TP)**: [exact numeric price, or N/A if WAIT]
 - **Confidence**: [High / Medium / Low with %, e.g. High (80%)]
 - **Reason**: [1-2 short sentences tying all timeframes together]
-- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exactly what price/condition to wait for. If a trade, say what would invalidate it.]
+- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exact price/condition to wait for. If a trade, say what would invalidate it.]
 """
 
 # ==============================================================================
@@ -192,7 +194,11 @@ def extract_verdict(text: str):
     return m.group(1).upper() if m else None
 
 def extract_number(text: str, keyword_pattern: str):
-    m = re.search(rf"{keyword_pattern}[^:\n]*:\s*\*{{0,2}}\s*([^\n]+)", text, re.IGNORECASE)
+    m = re.search(
+        rf"^\s*[-*]?\s*\*{0,2}{keyword_pattern}\*{0,2}\s*:\s*\*{{0,2}}\s*([^\n]+)",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    )
     if not m:
         return None
     n = re.search(r"\d[\d,]*\.?\d*", m.group(1))
