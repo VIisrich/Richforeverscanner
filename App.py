@@ -149,6 +149,7 @@ TOP-DOWN PROCESS
 2. DAILY (main bias source): find unswept lows/highs, especially inside filled FVGs, linked with LRL and FVGs, plus protected highs/lows. Derive the bias from this.
 3. 4H (only if the Daily gives no clear bias; otherwise confirmation): same analysis. The important unprotected lows/highs are the HTF ones.
 4. 1H (target + confluence + fib): identify the strong liquidity the market is expected to take (the TARGET). Place a fib from the most recent swing high to swing low (or low to high) with levels 0, 0.5, 0.62, 0.705, 0.79 (0.62-0.79 = OTE).
+  - If the 1H swing/OTE is unclear or has no clean protected anchor, fall back to the 15M chart to draw the fib and OTE using the same rules, and note that 15M was used.
   - NEVER anchor the fib on an unprotected swing high/low. If the recent swing is unprotected, use the swing before it.
   - Trade is VALID once price reaches 0.62 or deeper. Trade is INVALID if price has hit the 0 level.
 5. 15M and 5M (entry confluences on the OTE): look for unprotected highs/lows on or near the fib levels, stacked highs/lows, or any liquidity there. BEST confluence = an unprotected high/low inside a 5M or 15M FVG. An FVG alone is acceptable if there is no reason for price to reverse against the trade at the OTE.
