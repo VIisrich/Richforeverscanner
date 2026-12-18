@@ -18,9 +18,9 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-SL_POINTS = 100          # max stop loss (points); tighter if the trade's invalidation is closer than this
+DEFAULT_SL_POINTS = 150  # default stop loss (points)
 MAX_TP_POINTS = 900      # maximum take profit distance (points)
-LIMIT_BAND_PCT = 0.0005  # entry further than this (fraction of price) from current price = limit order
+LIMIT_BAND_PCT = 0.0005  # entry further than this (fraction of price) from current price = limit watch
 MODEL = "anthropic/claude-sonnet-5.5"   # testing model; swap to "openai/gpt-6.2-sol" to compare
 TIMEFRAMES = ["Weekly", "Daily", "4H", "1H", "15M", "5M", "1M"]
 
@@ -134,9 +134,24 @@ def analyze_charts(images: list, prompt: str) -> str:
     raise Exception("RichforeverAI scanner returned empty response.")
 
 # ==============================================================================
+# SIDEBAR
+# ==============================================================================
+st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
+page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
+st.sidebar.markdown("---")
+sl_points = st.sidebar.number_input("Stop Loss (points)", min_value=20, max_value=500, value=DEFAULT_SL_POINTS, step=10)
+st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
+st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
+st.sidebar.markdown("""
+<div style="font-size:0.73rem; color:#8a8f9d; line-height:1.4; margin-top:0.8rem;">
+<b>Risk Disclaimer:</b> Trading involves substantial risk of loss and is not suitable for every investor. RichforeverAI is an educational and analytical charting tool. Past performance does not guarantee future results. By using this software, you agree to our Terms of Service and use this tool entirely at your own risk.
+</div>""", unsafe_allow_html=True)
+
+# ==============================================================================
 # STRATEGY PROMPT
 # ==============================================================================
-STRATEGY_PROMPT = f"""You are an expert ICT-style liquidity analyst built for ANY market instrument (indices like NAS100/US30, metals like XAUUSD, forex, crypto, etc.). The screenshots are NOT pre-labeled: first AUTOMATICALLY detect the trading instrument/symbol and the timeframe (e.g., Weekly, Daily, 4H, 1H, 15M, 5M, 1M) from each image's top-left chart header and time axis, then sort them mentally top-down before analyzing. Analyze the charts using EXACTLY this top-down process and definitions.
+def build_strategy_prompt(sl_pts: int) -> str:
+    return f"""You are an expert ICT-style liquidity analyst built for ANY market instrument (indices like NAS100/US30, metals like XAUUSD, forex, crypto, etc.). The screenshots are NOT pre-labeled: first AUTOMATICALLY detect the trading instrument/symbol and the timeframe (e.g., Weekly, Daily, 4H, 1H, 15M, 5M, 1M) from each image's top-left chart header and time axis, then sort them mentally top-down before analyzing. Analyze the charts using EXACTLY this top-down process and definitions.
 
 DEFINITIONS
 - "Unprotected" high/low = an untouched/unswept swing high or low that is NOT itself the sweep of a major resistance/support level. Unswept highs/lows are external liquidity and a draw on price. (Everything said about lows applies equally to highs.)
@@ -154,20 +169,18 @@ TOP-DOWN PROCESS
 4. 1H (target + confluence + fib): identify the strong liquidity the market is expected to take (the TARGET). Place a fib from the most recent swing high to swing low (or low to high) with levels 0, 0.5, 0.62, 0.705, 0.79 (0.62-0.79 = OTE).
   - If the 1H swing/OTE is unclear or has no clean protected anchor, fall back to the 15M chart to draw the fib and OTE using the same rules, and note that 15M was used.
   - NEVER anchor the fib on an unprotected swing high/low. If the recent swing is unprotected, use the swing before it.
-  - Trade is VALID once price reaches 0.62 or deeper, OR as a pending limit setup at 0.62 or 0.705 while price is approaching it and has not broken the 0 level. Trade is INVALID if price has hit the 0 level.
-5. 15M and 5M (entry confluences on the OTE): look for unprotected highs/lows on or near the fib levels, stacked highs/lows, or any liquidity there. BEST confluence = an unprotected high/low inside a 5M or 15M FVG. An FVG alone is acceptable if there is no reason for price to reverse against the trade at the OTE.
+  - Trade is VALID once price is in 0.62+ with a sweep/rejection OR a clean LTF shift. Trade is INVALID if price has hit the 0 level.
+5. 15M and 5M (entry confluences on the OTE): look for unprotected highs/lows on or near the fib levels, stacked highs/lows, or any liquidity there. BEST confluence = an unprotected high/low inside a 5M or 15M FVG.
 6. 1M: only if nothing is found on 5M/15M. Everything should tell one story, and 5M structure alone is never enough for a trade.
 
-ALIGNMENT RULE (TIERED CONFIRMATION)
-- HIGH confidence: Daily/4H bias + Draw on Liquidity + 1H/15M OTE + fresh 5M/15M FVG or structure shift all align.
-- MEDIUM confidence: Daily/4H bias + Draw on Liquidity + valid 1H/15M OTE align, even if 5M/15M has NOT yet printed a fresh FVG or is still retracing into the OTE. Output BUY/SELL with Entry at the 0.62 or 0.705 OTE level (pending/limit entry) rather than defaulting to WAIT.
-- Use WAIT only when the HTF bias itself is unclear/neutral with no clear 4H draw, the Fib 0 level is already broken/invalidated, or there is no logical target.
+ALIGNMENT RULE (NO BLIND LIMITS)
+- HIGH confidence: Daily/4H bias + Draw on Liquidity + price inside 1H/15M OTE + fresh 5M/15M sweep, rejection, or FVG shift -> output BUY or SELL.
+- MEDIUM / WATCH: Daily/4H bias + Draw on Liquidity + valid 1H/15M OTE exist, BUT price has NOT yet tapped the OTE or LTF has NOT shown a sweep/shift -> output BUY/SELL with Entry at 0.62 or 0.705 and clearly mark it as a **LIMIT WATCH** (do not recommend a blind resting fill without watching LTF reaction).
+- Use WAIT when HTF bias itself is unclear/neutral with no clear 4H draw, the Fib 0 level is already broken/invalidated, or there is no logical target.
 
 TRADE RULES (MANDATORY)
-- Stop loss is a FIXED {SL_POINTS} points from entry (the app computes it, you do not need to place it).
+- Stop loss is a FIXED {sl_pts} points from entry (the app computes it, you do not need to place it).
 - Take profit = the target identified on the higher timeframes: an unfilled gap (FVG), an unprotected high/low to be taken, or both. TP distance from entry MUST NOT exceed {MAX_TP_POINTS} points. BUY: TP above entry. SELL: TP below entry.
-- If bias and draw on liquidity are clear and a valid Fib OTE (0.62-0.79) is formed, you may output a BUY/SELL with Entry at the current price (if inside 0.62-0.79) OR at the 0.62 / 0.705 OTE level as a pending limit entry as long as price has not hit 0.
-- Only use WAIT if the HTF bias itself is unclear, the fib is invalid (0 hit), or there is no logical target. When Verdict is WAIT, set Entry and Take Profit (TP) to N/A and state the exact trigger price/condition to watch in Recommendation.
 - Read price levels and timestamps directly from the chart axis. Do not guess or invent numbers.
 
 Output ONLY these bullet points, concisely:
@@ -178,14 +191,14 @@ Output ONLY these bullet points, concisely:
 - **Current Price**: [approximate current price from latest chart]
 - **Draw on Liquidity**: [the specific unswept high/low or unfilled FVG being targeted, with price]
 - **Fib (1H / 15M fallback)**: [timeframe used (1H or 15M), swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/approaching]
-- **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M, or note if limit entry pending LTF confirmation]
+- **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M, or note if pending LTF reaction]
 - **HTF Gap Alignment**: [ALIGNED / PARTIAL / NOT ALIGNED, then 1 short sentence: is price in a 1H/4H gap and do the lower timeframes confirm it]
 - **Verdict**: [BUY / SELL / WAIT]
 - **Entry**: [exact numeric price, or N/A if WAIT]
 - **Take Profit (TP)**: [exact numeric price, or N/A if WAIT]
 - **Confidence**: [High / Medium / Low with %, e.g. High (80%)]
 - **Reason**: [1-2 short sentences tying all timeframes together]
-- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exact price/condition to wait for. If a trade, say whether it is a market or limit entry and what invalidates it.]
+- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exact price/condition to wait for. If a trade, say whether it is an active entry or a limit watch pending LTF confirmation, and what invalidates it.]
 """
 
 # ==============================================================================
@@ -200,9 +213,8 @@ def extract_verdict(text: str):
     return m.group(1).upper() if m else None
 
 def extract_number(text: str, keyword_pattern: str):
-    # FIX: braces are doubled so the regex quantifiers survive the f-string (before, {0,2} became "(0, 2)" and nothing ever matched)
     m = re.search(
-        rf"^\s*[-*]?\s*\*{{0,2}}{keyword_pattern}\*{{0,2}}\s*:\s*\*{{0,2}}\s*([^\n]+)",
+        rf"^\s*[-*]?\s*\*{0,2}{keyword_pattern}\*{0,2}\s*:\s*\*{{0,2}}\s*([^\n]+)",
         text,
         re.IGNORECASE | re.MULTILINE,
     )
@@ -220,27 +232,12 @@ def get_recommendation(text: str):
     m = re.search(r"(?im)^[\s\-\*]*recommendation\**\s*:\s*\**\s*(.+)$", text)
     return m.group(1) if m else None
 
-def extract_invalidation(text: str, entry: float, direction: int):
-    """Distance (points) from entry to the invalidation level named in the Recommendation, or None."""
-    rec = get_recommendation(text)
-    if not rec:
-        return None
-    k = re.search(r"invalidat", rec, re.IGNORECASE)
-    if not k:
-        return None
-    for n in re.finditer(r"\d[\d,]*\.?\d*", rec[k.start():]):
-        try:
-            level = float(n.group(0).replace(",", "").rstrip("."))
-        except ValueError:
-            continue
-        dist = (entry - level) * direction      # BUY: level below entry, SELL: level above entry
-        if 0 < dist <= entry * 0.05:
-            return dist
-    return None
-
-def detect_limit(text: str, verdict: str, entry: float) -> bool:
+def detect_limit_watch(text: str, verdict: str, entry: float) -> bool:
     v = re.search(r"verdict[^\n]*", text, re.IGNORECASE)
-    if v and re.search(r"\blimit\b", v.group(0), re.IGNORECASE):
+    if v and re.search(r"\blimit(\s*watch)?\b", v.group(0), re.IGNORECASE):
+        return True
+    rec = get_recommendation(text)
+    if rec and re.search(r"\blimit(\s*watch)?\b", rec, re.IGNORECASE):
         return True
     current = extract_number(text, r"current\s*price")
     if current is not None:
@@ -248,13 +245,12 @@ def detect_limit(text: str, verdict: str, entry: float) -> bool:
         if verdict == "BUY":
             return entry < current - band
         return entry > current + band
-    rec = get_recommendation(text)
-    return bool(rec and re.search(r"\blimit\b", rec, re.IGNORECASE))
+    return False
 
-def build_trade(text: str):
-    """Returns dict with verdict, entry, sl, tp, tp_points, rr and notes. SL/TP are enforced by code."""
+def build_trade(text: str, sl_pts: int):
+    """Returns dict with verdict, entry, sl, tp, tp_points, rr, limit_watch and notes. Fixed SL enforced."""
     verdict = extract_verdict(text)
-    trade = {"verdict": verdict, "notes": [], "limit": False}
+    trade = {"verdict": verdict, "notes": [], "limit_watch": False}
     if verdict not in ("BUY", "SELL"):
         return trade
 
@@ -277,83 +273,64 @@ def build_trade(text: str):
         tp_points = MAX_TP_POINTS
         trade["notes"].append(f"Target was beyond {MAX_TP_POINTS} points, so TP was capped at {MAX_TP_POINTS}.")
 
-    # Stop: at the trade's invalidation if that is closer than SL_POINTS, otherwise SL_POINTS
-    sl_points = SL_POINTS
-    sl_tight = False
-    inval = extract_invalidation(text, entry, direction)
-    if inval is not None and inval < SL_POINTS:
-        sl_points = inval
-        sl_tight = True
-
     trade.update({
         "entry": entry,
-        "sl": entry - direction * sl_points,
-        "sl_points": sl_points,
-        "sl_tight": sl_tight,
+        "sl": entry - direction * sl_pts,
+        "sl_points": sl_pts,
         "tp": tp,
         "tp_points": tp_points,
-        "rr": tp_points / sl_points,
-        "limit": detect_limit(text, verdict, entry),
+        "rr": tp_points / sl_pts,
+        "limit_watch": detect_limit_watch(text, verdict, entry),
     })
     return trade
 
 def fmt(x: float) -> str:
     return f"{x:,.2f}".rstrip("0").rstrip(".")
 
-def render_verdict_banner(text: str):
+def render_verdict_banner(text: str, sl_pts: int):
     bias = extract_bias(text)
     if bias in ("BULLISH", "BEARISH"):
         cls = "rf-bias-bullish" if bias == "BULLISH" else "rf-bias-bearish"
         icon = "📈" if bias == "BULLISH" else "📉"
         st.markdown(f"<div style='text-align:center;'><span class='rf-bias-pill {cls}'>{icon} BIAS: {bias}</span></div>", unsafe_allow_html=True)
 
-    trade = build_trade(text)
+    trade = build_trade(text, sl_pts)
     verdict = trade["verdict"]
     if not verdict:
         return
 
-    cfg = {
-        "BUY":  ("#2ecc71", "rgba(46,204,113,0.16)", "rgba(46,204,113,0.60)", "🟢", "ENTER LONG"),
-        "SELL": ("#ff3b3b", "rgba(255,59,59,0.16)", "rgba(255,59,59,0.60)", "🔴", "ENTER SHORT"),
-        "WAIT": ("#9a9fb5", "rgba(154,159,181,0.14)", "rgba(154,159,181,0.45)", "⚪", "NO SETUP YET"),
-    }[verdict]
-
-    label = verdict
-    sub = cfg[4]
-    if verdict in ("BUY", "SELL") and trade.get("limit"):
-        label = f"{verdict} LIMIT"
-        sub = f"PENDING ORDER @ {fmt(trade['entry'])}"
+    if verdict in ("BUY", "SELL") and trade.get("limit_watch"):
+        bg = "rgba(255,193,7,0.14)"
+        border = "rgba(255,193,7,0.55)"
+        color = "#ffc107"
+        icon = "🟡"
+        label = f"{verdict} LIMIT WATCH"
+        sub = f"WAIT FOR LTF REACTION @ {fmt(trade['entry'])}"
+    else:
+        cfg = {
+            "BUY":  ("#2ecc71", "rgba(46,204,113,0.16)", "rgba(46,204,113,0.60)", "🟢", "ENTER LONG"),
+            "SELL": ("#ff3b3b", "rgba(255,59,59,0.16)", "rgba(255,59,59,0.60)", "🔴", "ENTER SHORT"),
+            "WAIT": ("#9a9fb5", "rgba(154,159,181,0.14)", "rgba(154,159,181,0.45)", "⚪", "NO SETUP YET"),
+        }[verdict]
+        color, bg, border, icon, sub = cfg
+        label = verdict
 
     st.markdown(f"""
-        <div class="rf-verdict-banner" style="background:{cfg[1]}; border:2px solid {cfg[2]}; color:{cfg[0]};">
-            <span style="font-size:1.5rem;">{cfg[3]}</span>
+        <div class="rf-verdict-banner" style="background:{bg}; border:2px solid {border}; color:{color};">
+            <span style="font-size:1.5rem;">{icon}</span>
             <span>{label}<span class="rf-verdict-sub">{sub}</span></span>
         </div>""", unsafe_allow_html=True)
 
     if verdict in ("BUY", "SELL"):
-        entry_label = "🎯 LIMIT ENTRY" if trade.get("limit") else "🎯 ENTRY"
-        sl_sub = f"{fmt(trade['sl_points'])} pts · at invalidation" if trade["sl_tight"] else f"{fmt(trade['sl_points'])} pts max"
+        entry_label = "🎯 WATCH LEVEL" if trade.get("limit_watch") else "🎯 ENTRY"
         st.markdown(f"""
             <div class="rf-levels-row">
                 <div class="rf-level-card rf-level-en"><div class="rf-level-label">{entry_label}</div><div class="rf-level-value">{fmt(trade['entry'])}</div></div>
-                <div class="rf-level-card rf-level-sl"><div class="rf-level-label">🛑 STOP LOSS</div><div class="rf-level-value">{fmt(trade['sl'])}</div><div class="rf-level-sub">{sl_sub}</div></div>
+                <div class="rf-level-card rf-level-sl"><div class="rf-level-label">🛑 STOP LOSS</div><div class="rf-level-value">{fmt(trade['sl'])}</div><div class="rf-level-sub">{fmt(trade['sl_points'])} pts fixed</div></div>
                 <div class="rf-level-card rf-level-tp"><div class="rf-level-label">🏁 TAKE PROFIT</div><div class="rf-level-value">{fmt(trade['tp'])}</div><div class="rf-level-sub">{fmt(trade['tp_points'])} pts · {trade['rr']:.1f}R</div></div>
             </div>""", unsafe_allow_html=True)
     for note in trade["notes"]:
         st.warning(note)
-
-# ==============================================================================
-# SIDEBAR
-# ==============================================================================
-st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
-page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
-st.sidebar.markdown("---")
-st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
-st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
-st.sidebar.markdown("""
-<div style="font-size:0.73rem; color:#8a8f9d; line-height:1.4; margin-top:0.8rem;">
-<b>Risk Disclaimer:</b> Trading involves substantial risk of loss and is not suitable for every investor. RichforeverAI is an educational and analytical charting tool. Past performance does not guarantee future results. By using this software, you agree to our Terms of Service and use this tool entirely at your own risk.
-</div>""", unsafe_allow_html=True)
 
 # ==============================================================================
 # PAGE 1: HOME
@@ -365,8 +342,8 @@ if page == "Home / Dashboard":
         <p>AI-driven view of the session's drivers and directional bias.</p></div>
         <div class="rf-card"><h4>🔄 Top-Down Liquidity Scan</h4>
         <p>Upload screenshots from any market (Weekly → Daily → 4H → 1H → 15M/5M, and 1M if needed). The scanner auto-detects each timeframe, finds the draw on liquidity, anchors the 1H fib (or 15M fallback), and looks for entry confluence on the OTE.</p></div>
-        <div class="rf-card"><h4>🛡️ Risk Model</h4>
-        <p>Stop loss sits at the trade's invalidation, up to a maximum of {SL_POINTS} points. Take profit is the higher-timeframe target (unfilled gap and/or unprotected high/low), capped at {MAX_TP_POINTS} points.</p></div>
+        <div class="rf-card"><h4>🛡️ Fixed Risk Model</h4>
+        <p>Stop loss is set to a fixed {sl_points} points (adjustable in the sidebar). Take profit is the higher-timeframe target (unfilled gap and/or unprotected high/low), capped at {MAX_TP_POINTS} points.</p></div>
         <div class="rf-disclaimer-card"><b>⚠️ Terms of Service & Legal Notice:</b> Trading involves substantial risk of loss. RichforeverAI is an analytical tool provided strictly for educational and informational purposes. The creator accepts zero liability for any financial or trading losses incurred.</div>
     """, unsafe_allow_html=True)
 
@@ -422,7 +399,7 @@ elif page == "RichforeverScanner":
         if st.button("RUN SCAN"):
             with st.spinner("Auto-detecting timeframes & running top-down liquidity scan..."):
                 try:
-                    prompt = STRATEGY_PROMPT
+                    prompt = build_strategy_prompt(int(sl_points))
                     if notes.strip():
                         prompt += f"\nUser notes: {notes.strip()}"
                     result_text = analyze_charts(images, prompt)
@@ -434,5 +411,5 @@ elif page == "RichforeverScanner":
     if "scan_result" in st.session_state:
         st.markdown("### 📊 RichforeverScanner Report")
         st.success("Scan complete")
-        render_verdict_banner(st.session_state["scan_result"])
+        render_verdict_banner(st.session_state["scan_result"], int(sl_points))
         st.markdown(st.session_state["scan_result"])
