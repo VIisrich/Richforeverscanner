@@ -18,8 +18,9 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-SL_POINTS = 150          # fixed stop loss (points)
+SL_POINTS = 100          # max stop loss (points); tighter if the trade's invalidation is closer than this
 MAX_TP_POINTS = 900      # maximum take profit distance (points)
+LIMIT_BAND_PCT = 0.0005  # entry further than this (fraction of price) from current price = limit order
 MODEL = "anthropic/claude-sonnet-5.5"   # testing model; swap to "openai/gpt-6.2-sol" to compare
 TIMEFRAMES = ["Weekly", "Daily", "4H", "1H", "15M", "5M", "1M"]
 
@@ -199,8 +200,9 @@ def extract_verdict(text: str):
     return m.group(1).upper() if m else None
 
 def extract_number(text: str, keyword_pattern: str):
+    # FIX: braces are doubled so the regex quantifiers survive the f-string (before, {0,2} became "(0, 2)" and nothing ever matched)
     m = re.search(
-        rf"^\s*[-*]?\s*\*{0,2}{keyword_pattern}\*{0,2}\s*:\s*\*{{0,2}}\s*([^\n]+)",
+        rf"^\s*[-*]?\s*\*{{0,2}}{keyword_pattern}\*{{0,2}}\s*:\s*\*{{0,2}}\s*([^\n]+)",
         text,
         re.IGNORECASE | re.MULTILINE,
     )
@@ -210,14 +212,49 @@ def extract_number(text: str, keyword_pattern: str):
     if not n:
         return None
     try:
-        return float(n.group(0).replace(",", ""))
+        return float(n.group(0).replace(",", "").rstrip("."))
     except ValueError:
         return None
+
+def get_recommendation(text: str):
+    m = re.search(r"(?im)^[\s\-\*]*recommendation\**\s*:\s*\**\s*(.+)$", text)
+    return m.group(1) if m else None
+
+def extract_invalidation(text: str, entry: float, direction: int):
+    """Distance (points) from entry to the invalidation level named in the Recommendation, or None."""
+    rec = get_recommendation(text)
+    if not rec:
+        return None
+    k = re.search(r"invalidat", rec, re.IGNORECASE)
+    if not k:
+        return None
+    for n in re.finditer(r"\d[\d,]*\.?\d*", rec[k.start():]):
+        try:
+            level = float(n.group(0).replace(",", "").rstrip("."))
+        except ValueError:
+            continue
+        dist = (entry - level) * direction      # BUY: level below entry, SELL: level above entry
+        if 0 < dist <= entry * 0.05:
+            return dist
+    return None
+
+def detect_limit(text: str, verdict: str, entry: float) -> bool:
+    v = re.search(r"verdict[^\n]*", text, re.IGNORECASE)
+    if v and re.search(r"\blimit\b", v.group(0), re.IGNORECASE):
+        return True
+    current = extract_number(text, r"current\s*price")
+    if current is not None:
+        band = entry * LIMIT_BAND_PCT
+        if verdict == "BUY":
+            return entry < current - band
+        return entry > current + band
+    rec = get_recommendation(text)
+    return bool(rec and re.search(r"\blimit\b", rec, re.IGNORECASE))
 
 def build_trade(text: str):
     """Returns dict with verdict, entry, sl, tp, tp_points, rr and notes. SL/TP are enforced by code."""
     verdict = extract_verdict(text)
-    trade = {"verdict": verdict, "notes": []}
+    trade = {"verdict": verdict, "notes": [], "limit": False}
     if verdict not in ("BUY", "SELL"):
         return trade
 
@@ -240,12 +277,23 @@ def build_trade(text: str):
         tp_points = MAX_TP_POINTS
         trade["notes"].append(f"Target was beyond {MAX_TP_POINTS} points, so TP was capped at {MAX_TP_POINTS}.")
 
+    # Stop: at the trade's invalidation if that is closer than SL_POINTS, otherwise SL_POINTS
+    sl_points = SL_POINTS
+    sl_tight = False
+    inval = extract_invalidation(text, entry, direction)
+    if inval is not None and inval < SL_POINTS:
+        sl_points = inval
+        sl_tight = True
+
     trade.update({
         "entry": entry,
-        "sl": entry - direction * SL_POINTS,
+        "sl": entry - direction * sl_points,
+        "sl_points": sl_points,
+        "sl_tight": sl_tight,
         "tp": tp,
         "tp_points": tp_points,
-        "rr": tp_points / SL_POINTS,
+        "rr": tp_points / sl_points,
+        "limit": detect_limit(text, verdict, entry),
     })
     return trade
 
@@ -269,17 +317,26 @@ def render_verdict_banner(text: str):
         "SELL": ("#ff3b3b", "rgba(255,59,59,0.16)", "rgba(255,59,59,0.60)", "🔴", "ENTER SHORT"),
         "WAIT": ("#9a9fb5", "rgba(154,159,181,0.14)", "rgba(154,159,181,0.45)", "⚪", "NO SETUP YET"),
     }[verdict]
+
+    label = verdict
+    sub = cfg[4]
+    if verdict in ("BUY", "SELL") and trade.get("limit"):
+        label = f"{verdict} LIMIT"
+        sub = f"PENDING ORDER @ {fmt(trade['entry'])}"
+
     st.markdown(f"""
         <div class="rf-verdict-banner" style="background:{cfg[1]}; border:2px solid {cfg[2]}; color:{cfg[0]};">
             <span style="font-size:1.5rem;">{cfg[3]}</span>
-            <span>{verdict}<span class="rf-verdict-sub">{cfg[4]}</span></span>
+            <span>{label}<span class="rf-verdict-sub">{sub}</span></span>
         </div>""", unsafe_allow_html=True)
 
     if verdict in ("BUY", "SELL"):
+        entry_label = "🎯 LIMIT ENTRY" if trade.get("limit") else "🎯 ENTRY"
+        sl_sub = f"{fmt(trade['sl_points'])} pts · at invalidation" if trade["sl_tight"] else f"{fmt(trade['sl_points'])} pts max"
         st.markdown(f"""
             <div class="rf-levels-row">
-                <div class="rf-level-card rf-level-en"><div class="rf-level-label">🎯 ENTRY</div><div class="rf-level-value">{fmt(trade['entry'])}</div></div>
-                <div class="rf-level-card rf-level-sl"><div class="rf-level-label">🛑 STOP LOSS</div><div class="rf-level-value">{fmt(trade['sl'])}</div><div class="rf-level-sub">{SL_POINTS} pts fixed</div></div>
+                <div class="rf-level-card rf-level-en"><div class="rf-level-label">{entry_label}</div><div class="rf-level-value">{fmt(trade['entry'])}</div></div>
+                <div class="rf-level-card rf-level-sl"><div class="rf-level-label">🛑 STOP LOSS</div><div class="rf-level-value">{fmt(trade['sl'])}</div><div class="rf-level-sub">{sl_sub}</div></div>
                 <div class="rf-level-card rf-level-tp"><div class="rf-level-label">🏁 TAKE PROFIT</div><div class="rf-level-value">{fmt(trade['tp'])}</div><div class="rf-level-sub">{fmt(trade['tp_points'])} pts · {trade['rr']:.1f}R</div></div>
             </div>""", unsafe_allow_html=True)
     for note in trade["notes"]:
@@ -308,8 +365,8 @@ if page == "Home / Dashboard":
         <p>AI-driven view of the session's drivers and directional bias.</p></div>
         <div class="rf-card"><h4>🔄 Top-Down Liquidity Scan</h4>
         <p>Upload screenshots from any market (Weekly → Daily → 4H → 1H → 15M/5M, and 1M if needed). The scanner auto-detects each timeframe, finds the draw on liquidity, anchors the 1H fib (or 15M fallback), and looks for entry confluence on the OTE.</p></div>
-        <div class="rf-card"><h4>🛡️ Fixed Risk Model</h4>
-        <p>Stop loss is a fixed {SL_POINTS} points. Take profit is the higher-timeframe target (unfilled gap and/or unprotected high/low), capped at {MAX_TP_POINTS} points.</p></div>
+        <div class="rf-card"><h4>🛡️ Risk Model</h4>
+        <p>Stop loss sits at the trade's invalidation, up to a maximum of {SL_POINTS} points. Take profit is the higher-timeframe target (unfilled gap and/or unprotected high/low), capped at {MAX_TP_POINTS} points.</p></div>
         <div class="rf-disclaimer-card"><b>⚠️ Terms of Service & Legal Notice:</b> Trading involves substantial risk of loss. RichforeverAI is an analytical tool provided strictly for educational and informational purposes. The creator accepts zero liability for any financial or trading losses incurred.</div>
     """, unsafe_allow_html=True)
 
