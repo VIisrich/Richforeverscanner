@@ -153,19 +153,20 @@ TOP-DOWN PROCESS
 4. 1H (target + confluence + fib): identify the strong liquidity the market is expected to take (the TARGET). Place a fib from the most recent swing high to swing low (or low to high) with levels 0, 0.5, 0.62, 0.705, 0.79 (0.62-0.79 = OTE).
   - If the 1H swing/OTE is unclear or has no clean protected anchor, fall back to the 15M chart to draw the fib and OTE using the same rules, and note that 15M was used.
   - NEVER anchor the fib on an unprotected swing high/low. If the recent swing is unprotected, use the swing before it.
-  - Trade is VALID once price reaches 0.62 or deeper. Trade is INVALID if price has hit the 0 level.
+  - Trade is VALID once price reaches 0.62 or deeper, OR as a pending limit setup at 0.62 or 0.705 while price is approaching it and has not broken the 0 level. Trade is INVALID if price has hit the 0 level.
 5. 15M and 5M (entry confluences on the OTE): look for unprotected highs/lows on or near the fib levels, stacked highs/lows, or any liquidity there. BEST confluence = an unprotected high/low inside a 5M or 15M FVG. An FVG alone is acceptable if there is no reason for price to reverse against the trade at the OTE.
-6. 1M: only if nothing is found on 5M/15M. Everything must tell one story: ALL timeframes must correlate and confirm each other. Never trade off 5M structure alone.
+6. 1M: only if nothing is found on 5M/15M. Everything should tell one story, and 5M structure alone is never enough for a trade.
 
-ALIGNMENT RULE (MANDATORY)
-- If price is currently inside (or reacting from) a 1H gap or a 4H gap, the lower timeframes (15M, 5M, and 1M if used) MUST show matching evidence in the same direction: e.g. a reaction/rejection inside that gap, liquidity swept or about to be swept in the trade direction, and a lower-timeframe FVG or unprotected high/low supporting the move.
-- If the lower timeframes contradict the HTF gap (for example price is in a bullish 4H gap but 5M/15M structure and liquidity point down with no supporting confluence), the answer is WAIT.
-- The Daily/4H bias, the 1H target and fib, and the 15M/5M entry must all tell the same story. Any conflict = WAIT.
+ALIGNMENT RULE (TIERED CONFIRMATION)
+- HIGH confidence: Daily/4H bias + Draw on Liquidity + 1H/15M OTE + fresh 5M/15M FVG or structure shift all align.
+- MEDIUM confidence: Daily/4H bias + Draw on Liquidity + valid 1H/15M OTE align, even if 5M/15M has NOT yet printed a fresh FVG or is still retracing into the OTE. Output BUY/SELL with Entry at the 0.62 or 0.705 OTE level (pending/limit entry) rather than defaulting to WAIT.
+- Use WAIT only when the HTF bias itself is unclear/neutral with no clear 4H draw, the Fib 0 level is already broken/invalidated, or there is no logical target.
 
 TRADE RULES (MANDATORY)
 - Stop loss is a FIXED {SL_POINTS} points from entry (the app computes it, you do not need to place it).
 - Take profit = the target identified on the higher timeframes: an unfilled gap (FVG), an unprotected high/low to be taken, or both. TP distance from entry MUST NOT exceed {MAX_TP_POINTS} points. BUY: TP above entry. SELL: TP below entry.
-- Use WAIT if the bias is unclear, timeframes conflict, the fib is invalid (0 hit), price is NOT currently in the 0.62+ OTE/entry zone, or there is no clean confluence. When Verdict is WAIT, set Entry and Take Profit (TP) to N/A and state the exact trigger price/condition to watch in Recommendation.
+- If bias and draw on liquidity are clear and a valid Fib OTE (0.62-0.79) is formed, you may output a BUY/SELL with Entry at the current price (if inside 0.62-0.79) OR at the 0.62 / 0.705 OTE level as a pending limit entry as long as price has not hit 0.
+- Only use WAIT if the HTF bias itself is unclear, the fib is invalid (0 hit), or there is no logical target. When Verdict is WAIT, set Entry and Take Profit (TP) to N/A and state the exact trigger price/condition to watch in Recommendation.
 - Read price levels and timestamps directly from the chart axis. Do not guess or invent numbers.
 
 Output ONLY these bullet points, concisely:
@@ -175,15 +176,15 @@ Output ONLY these bullet points, concisely:
 - **Bias Source**: [Daily / 4H]
 - **Current Price**: [approximate current price from latest chart]
 - **Draw on Liquidity**: [the specific unswept high/low or unfilled FVG being targeted, with price]
-- **Fib (1H / 15M fallback)**: [timeframe used (1H or 15M), swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/not yet in 0.62+]
-- **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M]
-- **HTF Gap Alignment**: [ALIGNED / NOT ALIGNED, then 1 short sentence: is price in a 1H/4H gap and do the lower timeframes confirm it]
+- **Fib (1H / 15M fallback)**: [timeframe used (1H or 15M), swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/approaching]
+- **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M, or note if limit entry pending LTF confirmation]
+- **HTF Gap Alignment**: [ALIGNED / PARTIAL / NOT ALIGNED, then 1 short sentence: is price in a 1H/4H gap and do the lower timeframes confirm it]
 - **Verdict**: [BUY / SELL / WAIT]
 - **Entry**: [exact numeric price, or N/A if WAIT]
 - **Take Profit (TP)**: [exact numeric price, or N/A if WAIT]
 - **Confidence**: [High / Medium / Low with %, e.g. High (80%)]
 - **Reason**: [1-2 short sentences tying all timeframes together]
-- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exact price/condition to wait for. If a trade, say what would invalidate it.]
+- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exact price/condition to wait for. If a trade, say whether it is a market or limit entry and what invalidates it.]
 """
 
 # ==============================================================================
@@ -218,11 +219,6 @@ def build_trade(text: str):
     verdict = extract_verdict(text)
     trade = {"verdict": verdict, "notes": []}
     if verdict not in ("BUY", "SELL"):
-        return trade
-
-    if re.search(r"alignment[^\n]{0,20}:\s*\*{0,2}\s*NOT\s+ALIGNED", text, re.IGNORECASE):
-        trade["verdict"] = "WAIT"
-        trade["notes"].append("Higher and lower timeframes are not aligned, so the setup was downgraded to WAIT.")
         return trade
 
     entry = extract_number(text, r"entry")
