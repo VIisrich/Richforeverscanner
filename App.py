@@ -147,4 +147,239 @@ DEFINITIONS
 
 TOP-DOWN PROCESS
 1. WEEKLY (context only, minor weight): trend direction and any nearby external liquidity.
-2. DAILY (main bias source): find unswept lows/highs, especially inside filled
+2. DAILY (main bias source): find unswept lows/highs, especially inside filled FVGs, linked with LRL and FVGs, plus protected highs/lows. Derive the bias from this.
+  - CONFLICT OVERRIDE: If price is currently sitting inside BOTH a Daily bearish FVG and a Daily bullish FVG (or Daily signals directly contradict each other), mark the Daily as NEUTRAL and let the 4H decide the bias.
+3. 4H (decides bias if Daily is NEUTRAL/unclear; otherwise confirmation): same analysis. The important unprotected lows/highs are the HTF ones. An unprotected high/low sitting inside an unfilled 4H FVG is a strong primary draw on liquidity.
+4. 1H (target + confluence + fib): identify the strong liquidity the market is expected to take (the TARGET). Place a fib from the most recent swing high to swing low (or low to high) with levels 0, 0.5, 0.62, 0.705, 0.79 (0.62-0.79 = OTE).
+  - If the 1H swing/OTE is unclear or has no clean protected anchor, fall back to the 15M chart to draw the fib and OTE using the same rules, and note that 15M was used.
+  - NEVER anchor the fib on an unprotected swing high/low. If the recent swing is unprotected, use the swing before it.
+  - Trade is VALID once price reaches 0.62 or deeper. Trade is INVALID if price has hit the 0 level.
+5. 15M and 5M (entry confluences on the OTE): look for unprotected highs/lows on or near the fib levels, stacked highs/lows, or any liquidity there. BEST confluence = an unprotected high/low inside a 5M or 15M FVG. An FVG alone is acceptable if there is no reason for price to reverse against the trade at the OTE.
+6. 1M: only if nothing is found on 5M/15M. Everything must tell one story: ALL timeframes must correlate and confirm each other. Never trade off 5M structure alone.
+
+ALIGNMENT RULE (MANDATORY)
+- If price is currently inside (or reacting from) a 1H gap or a 4H gap, the lower timeframes (15M, 5M, and 1M if used) MUST show matching evidence in the same direction: e.g. a reaction/rejection inside that gap, liquidity swept or about to be swept in the trade direction, and a lower-timeframe FVG or unprotected high/low supporting the move.
+- If the lower timeframes contradict the HTF gap (for example price is in a bullish 4H gap but 5M/15M structure and liquidity point down with no supporting confluence), the answer is WAIT.
+- The Daily/4H bias, the 1H target and fib, and the 15M/5M entry must all tell the same story. Any conflict = WAIT.
+
+TRADE RULES (MANDATORY)
+- Stop loss is a FIXED {SL_POINTS} points from entry (the app computes it, you do not need to place it).
+- Take profit = the target identified on the higher timeframes: an unfilled gap (FVG), an unprotected high/low to be taken, or both. TP distance from entry MUST NOT exceed {MAX_TP_POINTS} points. BUY: TP above entry. SELL: TP below entry.
+- Use WAIT if the bias is unclear, timeframes conflict, the fib is invalid (0 hit), price is NOT currently in the 0.62+ OTE/entry zone, or there is no clean confluence. When Verdict is WAIT, set Entry and Take Profit (TP) to N/A and state the exact trigger price/condition to watch in Recommendation.
+- Read price levels and timestamps directly from the chart axis. Do not guess or invent numbers.
+
+Output ONLY these bullet points, concisely:
+- **Detected Pair & Timeframes**: [Symbol detected + list of detected timeframes sorted highest to lowest]
+- **Weekly Context**: [1 short sentence]
+- **Bias**: [BULLISH / BEARISH / NEUTRAL]
+- **Bias Source**: [Daily / 4H]
+- **Current Price**: [approximate current price from latest chart]
+- **Draw on Liquidity**: [the specific unswept high/low or unfilled FVG being targeted, with price]
+- **Fib (1H / 15M fallback)**: [timeframe used (1H or 15M), swing low -> swing high, protected Yes/No, OTE 0.62-0.79 range, valid/invalid/not yet in 0.62+]
+- **Entry Confluence**: [what liquidity/FVG sits on the OTE on 15M/5M/1M]
+- **HTF Gap Alignment**: [ALIGNED / NOT ALIGNED, then 1 short sentence: is price in a 1H/4H gap and do the lower timeframes confirm it]
+- **Verdict**: [BUY / SELL / WAIT]
+- **Entry**: [exact numeric price, or N/A if WAIT]
+- **Take Profit (TP)**: [exact numeric price, or N/A if WAIT]
+- **Confidence**: [High / Medium / Low with %, e.g. High (80%)]
+- **Reason**: [1-2 short sentences tying all timeframes together]
+- **Recommendation**: [1-2 sentences: what to do now. If WAIT, say exact price/condition to wait for. If a trade, say what would invalidate it.]
+"""
+
+# ==============================================================================
+# PARSING & RENDERING
+# ==============================================================================
+def extract_bias(text: str):
+    m = re.search(r"\*{0,2}bias\*{0,2}\s*:\s*\*{0,2}\s*(BULLISH|BEARISH|NEUTRAL)", text, re.IGNORECASE)
+    return m.group(1).upper() if m else None
+
+def extract_verdict(text: str):
+    m = re.search(r"verdict[^\n]{0,80}?\b(BUY|SELL|WAIT)\b", text, re.IGNORECASE)
+    return m.group(1).upper() if m else None
+
+def extract_number(text: str, keyword_pattern: str):
+    m = re.search(
+        rf"^\s*[-*]?\s*\*{0,2}{keyword_pattern}\*{0,2}\s*:\s*\*{{0,2}}\s*([^\n]+)",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if not m:
+        return None
+    n = re.search(r"\d[\d,]*\.?\d*", m.group(1))
+    if not n:
+        return None
+    try:
+        return float(n.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+def build_trade(text: str):
+    """Returns dict with verdict, entry, sl, tp, tp_points, rr and notes. SL/TP are enforced by code."""
+    verdict = extract_verdict(text)
+    trade = {"verdict": verdict, "notes": []}
+    if verdict not in ("BUY", "SELL"):
+        return trade
+
+    if re.search(r"alignment[^\n]{0,20}:\s*\*{0,2}\s*NOT\s+ALIGNED", text, re.IGNORECASE):
+        trade["verdict"] = "WAIT"
+        trade["notes"].append("Higher and lower timeframes are not aligned, so the setup was downgraded to WAIT.")
+        return trade
+
+    entry = extract_number(text, r"entry")
+    tp = extract_number(text, r"take\s*profit(?:\s*\(tp\))?")
+    if entry is None or tp is None:
+        trade["verdict"] = "WAIT"
+        trade["notes"].append("Model gave a trade verdict but no readable entry/TP, so it was downgraded to WAIT.")
+        return trade
+
+    direction = 1 if verdict == "BUY" else -1
+    if (tp - entry) * direction <= 0:
+        trade["verdict"] = "WAIT"
+        trade["notes"].append("TP was on the wrong side of entry for this direction, so the setup was downgraded to WAIT.")
+        return trade
+
+    tp_points = abs(tp - entry)
+    if tp_points > MAX_TP_POINTS:
+        tp = entry + direction * MAX_TP_POINTS
+        tp_points = MAX_TP_POINTS
+        trade["notes"].append(f"Target was beyond {MAX_TP_POINTS} points, so TP was capped at {MAX_TP_POINTS}.")
+
+    trade.update({
+        "entry": entry,
+        "sl": entry - direction * SL_POINTS,
+        "tp": tp,
+        "tp_points": tp_points,
+        "rr": tp_points / SL_POINTS,
+    })
+    return trade
+
+def fmt(x: float) -> str:
+    return f"{x:,.2f}".rstrip("0").rstrip(".")
+
+def render_verdict_banner(text: str):
+    bias = extract_bias(text)
+    if bias in ("BULLISH", "BEARISH"):
+        cls = "rf-bias-bullish" if bias == "BULLISH" else "rf-bias-bearish"
+        icon = "📈" if bias == "BULLISH" else "📉"
+        st.markdown(f"<div style='text-align:center;'><span class='rf-bias-pill {cls}'>{icon} BIAS: {bias}</span></div>", unsafe_allow_html=True)
+
+    trade = build_trade(text)
+    verdict = trade["verdict"]
+    if not verdict:
+        return
+
+    cfg = {
+        "BUY":  ("#2ecc71", "rgba(46,204,113,0.16)", "rgba(46,204,113,0.60)", "🟢", "ENTER LONG"),
+        "SELL": ("#ff3b3b", "rgba(255,59,59,0.16)", "rgba(255,59,59,0.60)", "🔴", "ENTER SHORT"),
+        "WAIT": ("#9a9fb5", "rgba(154,159,181,0.14)", "rgba(154,159,181,0.45)", "⚪", "NO SETUP YET"),
+    }[verdict]
+    st.markdown(f"""
+        <div class="rf-verdict-banner" style="background:{cfg[1]}; border:2px solid {cfg[2]}; color:{cfg[0]};">
+            <span style="font-size:1.5rem;">{cfg[3]}</span>
+            <span>{verdict}<span class="rf-verdict-sub">{cfg[4]}</span></span>
+        </div>""", unsafe_allow_html=True)
+
+    if verdict in ("BUY", "SELL"):
+        st.markdown(f"""
+            <div class="rf-levels-row">
+                <div class="rf-level-card rf-level-en"><div class="rf-level-label">🎯 ENTRY</div><div class="rf-level-value">{fmt(trade['entry'])}</div></div>
+                <div class="rf-level-card rf-level-sl"><div class="rf-level-label">🛑 STOP LOSS</div><div class="rf-level-value">{fmt(trade['sl'])}</div><div class="rf-level-sub">{SL_POINTS} pts fixed</div></div>
+                <div class="rf-level-card rf-level-tp"><div class="rf-level-label">🏁 TAKE PROFIT</div><div class="rf-level-value">{fmt(trade['tp'])}</div><div class="rf-level-sub">{fmt(trade['tp_points'])} pts · {trade['rr']:.1f}R</div></div>
+            </div>""", unsafe_allow_html=True)
+    for note in trade["notes"]:
+        st.warning(note)
+
+# ==============================================================================
+# SIDEBAR
+# ==============================================================================
+st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
+page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
+st.sidebar.markdown("---")
+st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
+st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
+st.sidebar.markdown("""
+<div style="font-size:0.73rem; color:#8a8f9d; line-height:1.4; margin-top:0.8rem;">
+<b>Risk Disclaimer:</b> Trading involves substantial risk of loss and is not suitable for every investor. RichforeverAI is an educational and analytical charting tool. Past performance does not guarantee future results. By using this software, you agree to our Terms of Service and use this tool entirely at your own risk.
+</div>""", unsafe_allow_html=True)
+
+# ==============================================================================
+# PAGE 1: HOME
+# ==============================================================================
+if page == "Home / Dashboard":
+    st.markdown("""<div class="rf-hero"><h1>⚡ RICHFOREVER AI</h1><p>Multi-Market Liquidity & FVG Scanner</p></div>""", unsafe_allow_html=True)
+    st.markdown(f"""
+        <div class="rf-card"><h4>🌐 Market Daily/Weekly Outlook</h4>
+        <p>AI-driven view of the session's drivers and directional bias.</p></div>
+        <div class="rf-card"><h4>🔄 Top-Down Liquidity Scan</h4>
+        <p>Upload screenshots from any market (Weekly → Daily → 4H → 1H → 15M/5M, and 1M if needed). The scanner auto-detects each timeframe, finds the draw on liquidity, anchors the 1H fib (or 15M fallback), and looks for entry confluence on the OTE.</p></div>
+        <div class="rf-card"><h4>🛡️ Fixed Risk Model</h4>
+        <p>Stop loss is a fixed {SL_POINTS} points. Take profit is the higher-timeframe target (unfilled gap and/or unprotected high/low), capped at {MAX_TP_POINTS} points.</p></div>
+        <div class="rf-disclaimer-card"><b>⚠️ Terms of Service & Legal Notice:</b> Trading involves substantial risk of loss. RichforeverAI is an analytical tool provided strictly for educational and informational purposes. The creator accepts zero liability for any financial or trading losses incurred.</div>
+    """, unsafe_allow_html=True)
+
+# ==============================================================================
+# PAGE 2: OUTLOOK
+# ==============================================================================
+elif page == "Fundamentals & Outlook":
+    st.markdown("""<div class="rf-hero"><h1>🌐 Daily & Weekly Intelligence</h1><p>Session Catalysts & Directional Bias</p></div>""", unsafe_allow_html=True)
+    st.caption("Note: this outlook is generated by an AI model without live news access. Verify events on an economic calendar before trading.")
+
+    if st.button("FETCH TODAY & THIS WEEK'S OUTLOOK"):
+        with st.spinner("Analyzing market drivers via RichforeverAI Engine..."):
+            try:
+                today = date.today().strftime("%A, %B %d, %Y")
+                macro_prompt = (
+                    f"You are an elite institutional market strategist covering indices (NAS100, US30), metals (XAUUSD), and major FX. Today is {today}. "
+                    "Give a concise breakdown of today's and this week's likely market conditions. Do not invent specific data releases you are unsure of; "
+                    "if unsure, describe typical recurring catalysts (CPI, FOMC, NFP, big-tech earnings, yields).\n\n"
+                    "Format strictly:\n"
+                    "### 📅 Today & This Week's Focus\n[1-2 short sentences]\n\n"
+                    "### ⚡ High-Volatility News Alerts\n- **[EVENT]** ([IMPACT: HIGH / MEDIUM]) - [1 sentence on expected market reaction]\n(2 items)\n\n"
+                    "### 🎯 Expected Directional Bias\n[BULLISH, BEARISH, or NEUTRAL with 1 sentence of justification]"
+                )
+                st.session_state["market_outlook"] = analyze_text_model(macro_prompt)
+            except Exception as e:
+                st.session_state["market_outlook"] = f"⚠️ Error fetching outlook: {e}"
+
+    if "market_outlook" in st.session_state:
+        st.markdown("### 📊 Radar Report")
+        st.success("Sync complete")
+        st.markdown(st.session_state["market_outlook"])
+
+# ==============================================================================
+# PAGE 3: RICHFOREVERSCANNER (TOP-DOWN)
+# ==============================================================================
+elif page == "RichforeverScanner":
+    st.markdown("""<div class="rf-hero"><h1>🔄 RichforeverScanner</h1><p>Auto-Detect Timeframes · Weekly → Daily → 4H → 1H/15M Fib → 5M Confluence</p></div>""", unsafe_allow_html=True)
+    st.info("Upload chart screenshots for any pair/market in any order. The scanner automatically detects each symbol and timeframe from the chart header. Daily, 4H, 1H and 15M/5M are the core; Weekly adds context; add 1M only if 5M/15M show nothing.")
+
+    uploaded_files = st.file_uploader("Upload chart screenshots...", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
+
+    if uploaded_files:
+        images = []
+        cols = st.columns(2)
+        for i, f in enumerate(uploaded_files):
+            img = load_and_optimize_image(f)
+            with cols[i % 2]:
+                st.image(img, caption=f.name, use_container_width=True)
+            images.append((f.name, img))
+
+        notes = st.text_input("Optional notes (e.g., current price, session, what you're watching):", value="")
+
+        if st.button("RUN SCAN"):
+            with st.spinner("Auto-detecting timeframes & running top-down liquidity scan..."):
+                try:
+                    prompt = STRATEGY_PROMPT
+                    if notes.strip():
+                        prompt += f"\nUser notes: {notes.strip()}"
+                    result_text = analyze_charts(images, prompt)
+                    st.session_state["scan_result"] = result_text
+                except Exception as e:
+                    st.session_state.pop("scan_result", None)
+                    st.error(f"⚠️ {e}")
+
+    if "scan_result" in st.session_state:
+        st.markdown("### 📊 RichforeverScanner Report")
+        st.success("Scan complete")
+        render_verdict_banner(st.session_state["scan_result"])
+        st.markdown(st.session_state["scan_result"])
