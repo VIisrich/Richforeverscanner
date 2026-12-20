@@ -2,6 +2,7 @@ import os
 import re
 import io
 import base64
+import hashlib
 from datetime import date
 
 import streamlit as st
@@ -107,6 +108,16 @@ def to_data_uri(img: Image.Image) -> str:
     img.save(buf, format="JPEG", quality=90)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
+def compute_scan_cache_key(images: list, prompt: str, sl_pts: int) -> str:
+    h = hashlib.md5()
+    h.update(f"{MODEL}|{sl_pts}|{prompt}".encode("utf-8"))
+    for name, img in images:
+        h.update(name.encode("utf-8"))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        h.update(buf.getvalue())
+    return h.hexdigest()
+
 def analyze_text_model(prompt: str) -> str:
     client = get_client()
     try:
@@ -152,6 +163,7 @@ sl_points = st.sidebar.number_input(
     step=10,
     key="rf_sl_points",
 )
+force_rescan = st.sidebar.checkbox("Force fresh API scan (bypass cache)", value=False, key="rf_force_rescan")
 st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
 st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
 st.sidebar.markdown("""
@@ -416,7 +428,15 @@ elif page == "RichforeverScanner":
                     prompt = build_strategy_prompt(int(sl_points))
                     if notes.strip():
                         prompt += f"\nUser notes: {notes.strip()}"
-                    result_text = analyze_charts(images, prompt)
+                    scan_cache = st.session_state.setdefault("scan_cache", {})
+                    cache_key = compute_scan_cache_key(images, prompt, int(sl_points))
+                    if not force_rescan and cache_key in scan_cache:
+                        result_text = scan_cache[cache_key]
+                        st.session_state["scan_from_cache"] = True
+                    else:
+                        result_text = analyze_charts(images, prompt)
+                        scan_cache[cache_key] = result_text
+                        st.session_state["scan_from_cache"] = False
                     st.session_state["scan_result"] = result_text
                 except Exception as e:
                     st.session_state.pop("scan_result", None)
@@ -424,6 +444,9 @@ elif page == "RichforeverScanner":
 
     if "scan_result" in st.session_state:
         st.markdown("### 📊 RichforeverScanner Report")
-        st.success("Scan complete")
+        if st.session_state.get("scan_from_cache"):
+            st.success("Scan complete (cached — identical chart set & parameters)")
+        else:
+            st.success("Scan complete")
         render_verdict_banner(st.session_state["scan_result"], int(sl_points))
         st.markdown(st.session_state["scan_result"])
