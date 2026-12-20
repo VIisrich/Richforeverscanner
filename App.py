@@ -137,9 +137,21 @@ def analyze_charts(images: list, prompt: str) -> str:
 # SIDEBAR
 # ==============================================================================
 st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
-page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
+page = st.sidebar.radio(
+    "Navigation",
+    ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"],
+    label_visibility="collapsed",
+    key="rf_nav_radio",
+)
 st.sidebar.markdown("---")
-sl_points = st.sidebar.number_input("Stop Loss (points)", min_value=20, max_value=500, value=DEFAULT_SL_POINTS, step=10)
+sl_points = st.sidebar.number_input(
+    "Stop Loss (points)",
+    min_value=20,
+    max_value=500,
+    value=DEFAULT_SL_POINTS,
+    step=10,
+    key="rf_sl_points",
+)
 st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
 st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
 st.sidebar.markdown("""
@@ -333,20 +345,6 @@ def render_verdict_banner(text: str, sl_pts: int):
             </div>""", unsafe_allow_html=True)
     for note in trade["notes"]:
         st.warning(note)
-
-# ==============================================================================
-# SIDEBAR
-# ==============================================================================
-st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
-page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
-st.sidebar.markdown("---")
-sl_points = st.sidebar.number_input("Stop Loss (points)", min_value=20, max_value=500, value=DEFAULT_SL_POINTS, step=10)
-st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
-st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
-st.sidebar.markdown("""
-<div style="font-size:0.73rem; color:#8a8f9d; line-height:1.4; margin-top:0.8rem;">
-<b>Risk Disclaimer:</b> Trading involves substantial risk of loss and is not suitable for every investor. RichforeverAI is an educational and analytical charting tool. Past performance does not guarantee future results. By using this software, you agree to our Terms of Service and use this tool entirely at your own risk.
-</div>""", unsafe_allow_html=True)
 
 # ==============================================================================
 # PAGE 1: HOME
