@@ -214,7 +214,7 @@ def extract_verdict(text: str):
 
 def extract_number(text: str, keyword_pattern: str):
     m = re.search(
-        rf"^\s*[-*]?\s*\*{0,2}{keyword_pattern}\*{0,2}\s*:\s*\*{{0,2}}\s*([^\n]+)",
+        rf"^\s*[-*]?\s*\*{{0,2}}{keyword_pattern}\*{{0,2}}\s*:\s*\*{{0,2}}\s*([^\n]+)",
         text,
         re.IGNORECASE | re.MULTILINE,
     )
@@ -299,13 +299,15 @@ def render_verdict_banner(text: str, sl_pts: int):
     if not verdict:
         return
 
+    glow = ""
     if verdict in ("BUY", "SELL") and trade.get("limit_watch"):
-        bg = "rgba(255,193,7,0.14)"
-        border = "rgba(255,193,7,0.55)"
-        color = "#ffc107"
-        icon = "🟡"
+        bg = "rgba(255,214,10,0.24)"
+        border = "rgba(255,214,10,0.95)"
+        color = "#ffe033"
+        icon = "⚡"
         label = f"{verdict} LIMIT WATCH"
         sub = f"WAIT FOR LTF REACTION @ {fmt(trade['entry'])}"
+        glow = "box-shadow: 0 0 18px rgba(255,214,10,0.35);"
     else:
         cfg = {
             "BUY":  ("#2ecc71", "rgba(46,204,113,0.16)", "rgba(46,204,113,0.60)", "🟢", "ENTER LONG"),
@@ -316,7 +318,7 @@ def render_verdict_banner(text: str, sl_pts: int):
         label = verdict
 
     st.markdown(f"""
-        <div class="rf-verdict-banner" style="background:{bg}; border:2px solid {border}; color:{color};">
+        <div class="rf-verdict-banner" style="background:{bg}; border:2px solid {border}; color:{color}; {glow}">
             <span style="font-size:1.5rem;">{icon}</span>
             <span>{label}<span class="rf-verdict-sub">{sub}</span></span>
         </div>""", unsafe_allow_html=True)
@@ -331,6 +333,20 @@ def render_verdict_banner(text: str, sl_pts: int):
             </div>""", unsafe_allow_html=True)
     for note in trade["notes"]:
         st.warning(note)
+
+# ==============================================================================
+# SIDEBAR
+# ==============================================================================
+st.sidebar.markdown("<div class='rf-sidebar-brand'>⚡ <span>RICHFOREVER AI</span></div>", unsafe_allow_html=True)
+page = st.sidebar.radio("Navigation", ["Home / Dashboard", "Fundamentals & Outlook", "RichforeverScanner"], label_visibility="collapsed")
+st.sidebar.markdown("---")
+sl_points = st.sidebar.number_input("Stop Loss (points)", min_value=20, max_value=500, value=DEFAULT_SL_POINTS, step=10)
+st.sidebar.markdown("<div class='rf-pill rf-pill-online'>SCANNER ENGINE: ONLINE 🟢</div>", unsafe_allow_html=True)
+st.sidebar.caption("⚡ Powered by RichforeverAI Engine")
+st.sidebar.markdown("""
+<div style="font-size:0.73rem; color:#8a8f9d; line-height:1.4; margin-top:0.8rem;">
+<b>Risk Disclaimer:</b> Trading involves substantial risk of loss and is not suitable for every investor. RichforeverAI is an educational and analytical charting tool. Past performance does not guarantee future results. By using this software, you agree to our Terms of Service and use this tool entirely at your own risk.
+</div>""", unsafe_allow_html=True)
 
 # ==============================================================================
 # PAGE 1: HOME
